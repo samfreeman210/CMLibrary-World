@@ -5,7 +5,9 @@ INCLUDES := -Isrc
 LDLIBS := -lm
 
 BUILD_DIR := build
-SRC := src/main.c
+SRC := $(wildcard src/*.c)
+LIB_SRC := $(filter-out src/main.c,$(SRC))
+SAN := -fsanitize=address,undefined
 
 .PHONY: build sanitize release test clean
 
@@ -30,7 +32,7 @@ test:
 		[ -e "$$t" ] || { echo "no tests found"; exit 0; }; \
 		name=$$(basename $$t .c); \
 		echo "==> building $$name"; \
-		$(CC) $(CSTD) $(WARN) -g -O0 $(INCLUDES) $$t -o $(BUILD_DIR)/$$name $(LDLIBS); \
+		$(CC) $(CSTD) $(WARN) -g -O1 $(SAN) $(INCLUDES) $$t $(LIB_SRC) -o $(BUILD_DIR)/$$name $(LDLIBS); \
 		echo "==> running $$name"; \
 		$(BUILD_DIR)/$$name; \
 	done

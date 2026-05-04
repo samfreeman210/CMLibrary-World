@@ -9,7 +9,10 @@ SRC := $(wildcard src/*.c)
 LIB_SRC := $(filter-out src/main.c,$(SRC))
 SAN := -fsanitize=address,undefined
 
-.PHONY: build sanitize release test clean
+.PHONY: build sanitize release test mnist clean
+
+# Library sources excluding gradcheck (only needed for tests).
+EXAMPLE_LIB_SRC := $(filter-out src/gradcheck.c,$(LIB_SRC))
 
 build: $(BUILD_DIR)/main
 
@@ -36,6 +39,15 @@ test:
 		echo "==> running $$name"; \
 		$(BUILD_DIR)/$$name; \
 	done
+
+mnist: $(BUILD_DIR)/mnist
+	./$(BUILD_DIR)/mnist
+
+# Built with -O2 (no sanitizers): the benchmark runs 180k forward+backward
+# passes; correctness is already validated under sanitizers via `make test`.
+$(BUILD_DIR)/mnist: examples/mnist.c $(EXAMPLE_LIB_SRC)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(CSTD) $(WARN) -O2 -DNDEBUG $(INCLUDES) examples/mnist.c $(EXAMPLE_LIB_SRC) -o $@ $(LDLIBS)
 
 clean:
 	rm -rf $(BUILD_DIR)

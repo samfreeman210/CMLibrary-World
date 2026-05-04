@@ -29,6 +29,7 @@
 #include "../src/ops.h"
 #include "../src/model.h"
 #include "../src/train.h"
+#include "../src/save_load.h"
 
 #define INPUT_DIM   784
 #define HIDDEN_DIM  32
@@ -236,13 +237,51 @@ int main(void) {
     printf("\n");
 
     /* Final accuracy. */
-    float acc1 = evaluate(&net, test_x, test_y, TEST_N);
-    printf("final test accuracy: %.2f%%\n", acc1 * 100.0f);
-    printf("\n%s\n", acc1 >= 0.85f ? "PASS — library validated"
-                                    : "FAIL — accuracy below 85% threshold");
+    float acc_trained = evaluate(&net, test_x, test_y, TEST_N);
+    printf("trained test accuracy: %.2f%%\n", acc_trained * 100.0f);
+
+    /* ---- Save / load round-trip validation ---- */
+    const char *weights_path = "data/mnist_trained.bin";
+    if (!model_save(net.model, weights_path)) {
+        fprintf(stderr, "save failed\n");
+        return 1;
+    }
+    printf("saved weights to %s\n", weights_path);
+
+    Arena fresh_arena;
+    if (!arena_create(&fresh_arena, 64 * 1024 * 1024)) {
+        fprintf(stderr, "fresh arena allocation failed\n");
+        return 1;
+    }
+    RNG fresh_rng;
+    rng_seed(&fresh_rng, 9999);  /* different seed — proves load overwrote init */
+    MnistNet fresh = build_network(&fresh_arena, &fresh_rng);
+    if (fresh.model == NULL) return 1;
+
+    if (!model_load(fresh.model, weights_path)) {
+        fprintf(stderr, "load failed\n");
+        return 1;
+    }
+    printf("loaded weights into fresh network\n");
+
+    float acc_loaded = evaluate(&fresh, test_x, test_y, TEST_N);
+    printf("loaded test accuracy:  %.2f%%\n", acc_loaded * 100.0f);
+
+    int round_trip_ok = (acc_trained == acc_loaded);
+    if (!round_trip_ok) {
+        fprintf(stderr, "FAIL — round-trip accuracy mismatch (%.6f vs %.6f)\n",
+                (double)acc_trained, (double)acc_loaded);
+    } else {
+        printf("round-trip exact match — save/load validated\n");
+    }
+
+    int pass = (acc_trained >= 0.85f) && round_trip_ok;
+    printf("\n%s\n", pass ? "PASS — library validated"
+                          : "FAIL");
 
     free(train_x); free(train_y); free(test_x); free(test_y);
+    arena_destroy(&fresh_arena);
     arena_destroy(&model_arena);
     arena_destroy(&scratch_arena);
-    return acc1 >= 0.85f ? 0 : 1;
+    return pass ? 0 : 1;
 }

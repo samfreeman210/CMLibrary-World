@@ -9,7 +9,7 @@ SRC := $(wildcard src/*.c)
 LIB_SRC := $(filter-out src/main.c,$(SRC))
 SAN := -fsanitize=address,undefined
 
-.PHONY: build sanitize release test mnist clean
+.PHONY: build sanitize release test mnist collect_data clean
 
 # Library sources excluding gradcheck (only needed for tests).
 EXAMPLE_LIB_SRC := $(filter-out src/gradcheck.c,$(LIB_SRC))
@@ -39,6 +39,14 @@ test:
 		echo "==> running $$name"; \
 		$(BUILD_DIR)/$$name; \
 	done
+
+collect_data: $(BUILD_DIR)/collect_data
+	./$(BUILD_DIR)/collect_data
+
+# Minimal link: this example only needs grid + replay primitives, no ML stack.
+$(BUILD_DIR)/collect_data: examples/collect_data.c src/arena.c src/random.c src/grid.c src/replay.c
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(CSTD) $(WARN) -g -O1 $(SAN) $(INCLUDES) examples/collect_data.c src/arena.c src/random.c src/grid.c src/replay.c -o $@ $(LDLIBS)
 
 mnist: $(BUILD_DIR)/mnist
 	./$(BUILD_DIR)/mnist

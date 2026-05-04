@@ -9,7 +9,7 @@ SRC := $(wildcard src/*.c)
 LIB_SRC := $(filter-out src/main.c,$(SRC))
 SAN := -fsanitize=address,undefined
 
-.PHONY: build sanitize release test mnist collect_data clean
+.PHONY: build sanitize release test mnist collect_data train_world clean
 
 # Library sources excluding gradcheck (only needed for tests).
 EXAMPLE_LIB_SRC := $(filter-out src/gradcheck.c,$(LIB_SRC))
@@ -47,6 +47,14 @@ collect_data: $(BUILD_DIR)/collect_data
 $(BUILD_DIR)/collect_data: examples/collect_data.c src/arena.c src/random.c src/grid.c src/replay.c
 	@mkdir -p $(BUILD_DIR)
 	$(CC) $(CSTD) $(WARN) -g -O1 $(SAN) $(INCLUDES) examples/collect_data.c src/arena.c src/random.c src/grid.c src/replay.c -o $@ $(LDLIBS)
+
+train_world: $(BUILD_DIR)/train_world
+	./$(BUILD_DIR)/train_world
+
+# Uses the full library (math, autograd, training, save_load, grid, replay).
+$(BUILD_DIR)/train_world: examples/train_world.c $(EXAMPLE_LIB_SRC)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(CSTD) $(WARN) -O2 -DNDEBUG $(INCLUDES) examples/train_world.c $(EXAMPLE_LIB_SRC) -o $@ $(LDLIBS)
 
 mnist: $(BUILD_DIR)/mnist
 	./$(BUILD_DIR)/mnist

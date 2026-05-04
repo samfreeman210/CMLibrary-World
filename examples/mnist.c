@@ -216,16 +216,19 @@ int main(void) {
         .input_size  = INPUT_DIM,
         .target_size = OUTPUT_DIM,
     };
-    TrainConfig cfg = {
+    AdamConfig cfg = {
         .epochs        = 3,
         .batch_size    = 50,
-        .learning_rate = 0.1f,
+        .learning_rate = 1e-3f,
+        .beta1         = 0.9f,
+        .beta2         = 0.999f,
+        .epsilon       = 1e-8f,
         .verbose       = 1,
     };
 
-    printf("training (%d epochs, batch %d, lr %.2f)...\n",
-           cfg.epochs, cfg.batch_size, cfg.learning_rate);
-    float final_loss = train_sgd(net.model, &ds, &cfg, &scratch_arena, &rng);
+    printf("training with Adam (%d epochs, batch %d, lr %.0e)...\n",
+           cfg.epochs, cfg.batch_size, (double)cfg.learning_rate);
+    float final_loss = train_adam(net.model, &ds, &cfg, &scratch_arena, &rng);
     if (final_loss < 0) {
         fprintf(stderr, "training failed\n");
         return 1;

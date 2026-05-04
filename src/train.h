@@ -45,4 +45,26 @@ typedef struct {
 float train_sgd(Model *m, const Dataset *ds, const TrainConfig *cfg,
                 Arena *scratch, RNG *rng);
 
+/* ----- Adam optimizer ----------------------------------------------------*/
+
+typedef struct {
+    int   epochs;
+    int   batch_size;
+    float learning_rate;       /* Adam paper default: 1e-3                 */
+    float beta1;               /* first moment decay; default 0.9          */
+    float beta2;               /* second moment decay; default 0.999       */
+    float epsilon;             /* numerical floor; default 1e-8            */
+    int   verbose;
+} AdamConfig;
+
+/* Train a model with mini-batch Adam.
+ *
+ * Same caller responsibilities as train_sgd. The scratch arena is used to
+ * allocate per-parameter m and v state, so it must have ~2x the size of
+ * all parameter tensors combined plus space for the shuffle index array.
+ *
+ * Returns the average loss over the final epoch, or -1.0 on validation failure. */
+float train_adam(Model *m, const Dataset *ds, const AdamConfig *cfg,
+                 Arena *scratch, RNG *rng);
+
 #endif /* TRAIN_H */

@@ -9,7 +9,7 @@ SRC := $(wildcard src/*.c)
 LIB_SRC := $(filter-out src/main.c,$(SRC))
 SAN := -fsanitize=address,undefined
 
-.PHONY: build sanitize release test mnist collect_data train_world plan_random plan_cem clean
+.PHONY: build sanitize release test mnist collect_data train_world plan_random plan_cem demo clean
 
 # Library sources excluding gradcheck (only needed for tests).
 EXAMPLE_LIB_SRC := $(filter-out src/gradcheck.c,$(LIB_SRC))
@@ -71,6 +71,15 @@ plan_cem: $(BUILD_DIR)/plan_cem
 $(BUILD_DIR)/plan_cem: examples/plan_cem.c $(EXAMPLE_LIB_SRC)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) $(CSTD) $(WARN) -O2 -DNDEBUG $(INCLUDES) examples/plan_cem.c $(EXAMPLE_LIB_SRC) -o $@ $(LDLIBS)
+
+# Full pipeline: data collection -> training -> both planners + comparison.
+# Caches artifacts in data/; pass --fresh to regenerate.
+demo: $(BUILD_DIR)/demo
+	./$(BUILD_DIR)/demo
+
+$(BUILD_DIR)/demo: examples/demo.c $(EXAMPLE_LIB_SRC)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(CSTD) $(WARN) -O2 -DNDEBUG $(INCLUDES) examples/demo.c $(EXAMPLE_LIB_SRC) -o $@ $(LDLIBS)
 
 mnist: $(BUILD_DIR)/mnist
 	./$(BUILD_DIR)/mnist

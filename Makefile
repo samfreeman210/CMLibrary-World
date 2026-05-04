@@ -9,7 +9,7 @@ SRC := $(wildcard src/*.c)
 LIB_SRC := $(filter-out src/main.c,$(SRC))
 SAN := -fsanitize=address,undefined
 
-.PHONY: build sanitize release test mnist collect_data train_world plan_random plan_cem demo clean
+.PHONY: build sanitize release test mnist collect_data train_world plan_random plan_cem demo visualize clean
 
 # Library sources excluding gradcheck (only needed for tests).
 EXAMPLE_LIB_SRC := $(filter-out src/gradcheck.c,$(LIB_SRC))
@@ -80,6 +80,15 @@ demo: $(BUILD_DIR)/demo
 $(BUILD_DIR)/demo: examples/demo.c $(EXAMPLE_LIB_SRC)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) $(CSTD) $(WARN) -O2 -DNDEBUG $(INCLUDES) examples/demo.c $(EXAMPLE_LIB_SRC) -o $@ $(LDLIBS)
+
+# Visualizer: real-time terminal rendering of the agent. Stage 1 has no
+# library dependencies; later stages will link grid/model/planner.
+visualize: $(BUILD_DIR)/visualize
+	./$(BUILD_DIR)/visualize
+
+$(BUILD_DIR)/visualize: examples/visualize.c $(EXAMPLE_LIB_SRC)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(CSTD) $(WARN) -O2 -DNDEBUG $(INCLUDES) examples/visualize.c $(EXAMPLE_LIB_SRC) -o $@ $(LDLIBS)
 
 mnist: $(BUILD_DIR)/mnist
 	./$(BUILD_DIR)/mnist

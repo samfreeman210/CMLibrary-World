@@ -50,4 +50,37 @@ int plan_random(Model *world_model,
                 Arena *scratch,
                 RNG *rng);
 
+/* ----- CEM planner ------------------------------------------------------*/
+
+typedef struct {
+    int   n_samples;     /* sequences per CEM iteration                  */
+    int   n_elites;      /* top-K to refit on (typically n_samples / 8)  */
+    int   n_iterations;  /* CEM refinement iterations                    */
+    int   horizon;
+    int   n_actions;
+    size_t state_dim;
+    float smoothing;     /* alpha in [0, 1]; 0.7 is a reasonable default */
+} CEMConfig;
+
+/* Cross-entropy method planner.
+ *
+ * Maintains a per-timestep categorical distribution over actions. Each
+ * iteration: sample n_samples sequences, score them, take top n_elites,
+ * refit each timestep's distribution to the elite empirical frequencies
+ * with smoothing.
+ *
+ * After all iterations, returns the action with highest probability at
+ * timestep 0 of the final distribution.
+ *
+ * scratch usage scales with n_samples * horizon. ~100 KB is comfortable
+ * for our config.
+ *
+ * Returns chosen action in [0, n_actions), or -1 on validation failure. */
+int plan_cem(Model *world_model,
+             const float *current_state,
+             const float *goal_state,
+             const CEMConfig *cfg,
+             Arena *scratch,
+             RNG *rng);
+
 #endif /* PLANNER_H */

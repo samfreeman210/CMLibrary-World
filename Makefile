@@ -9,7 +9,7 @@ SRC := $(wildcard src/*.c)
 LIB_SRC := $(filter-out src/main.c,$(SRC))
 SAN := -fsanitize=address,undefined
 
-.PHONY: build sanitize release test mnist collect_data train_world clean
+.PHONY: build sanitize release test mnist collect_data train_world plan_random clean
 
 # Library sources excluding gradcheck (only needed for tests).
 EXAMPLE_LIB_SRC := $(filter-out src/gradcheck.c,$(LIB_SRC))
@@ -55,6 +55,15 @@ train_world: $(BUILD_DIR)/train_world
 $(BUILD_DIR)/train_world: examples/train_world.c $(EXAMPLE_LIB_SRC)
 	@mkdir -p $(BUILD_DIR)
 	$(CC) $(CSTD) $(WARN) -O2 -DNDEBUG $(INCLUDES) examples/train_world.c $(EXAMPLE_LIB_SRC) -o $@ $(LDLIBS)
+
+plan_random: $(BUILD_DIR)/plan_random
+	./$(BUILD_DIR)/plan_random
+
+# Inference + planning; no training needed but EXAMPLE_LIB_SRC sweeps in
+# planner.c automatically via the wildcard.
+$(BUILD_DIR)/plan_random: examples/plan_random.c $(EXAMPLE_LIB_SRC)
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(CSTD) $(WARN) -O2 -DNDEBUG $(INCLUDES) examples/plan_random.c $(EXAMPLE_LIB_SRC) -o $@ $(LDLIBS)
 
 mnist: $(BUILD_DIR)/mnist
 	./$(BUILD_DIR)/mnist

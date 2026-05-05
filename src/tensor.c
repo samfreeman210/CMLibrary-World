@@ -1,18 +1,11 @@
+/* tensor.c - tensor allocation and helpers */
 #include "tensor.h"
 
 #include <string.h>
 
-/* Internal helper: allocate a Tensor and zero it out. Returns NULL on
- * arena exhaustion. */
 static Tensor *alloc_tensor(Arena *a) {
     Tensor *t = (Tensor *)arena_push(a, sizeof(Tensor), 1);
-    /* arena_push zero-initializes, so all fields are 0/NULL by default.
-     * That's exactly what we want for a freshly allocated tensor:
-     * - inputs[] are NULL
-     * - forward/backward are NULL
-     * - op is OP_NONE (which is 0)
-     * - flags is FLAG_NONE
-     * - grad is a zero Mat (rows=0, cols=0, data=NULL) */
+    /* arena zero-inits everything; that's the right default for a tensor */
     return t;
 }
 
@@ -27,14 +20,10 @@ Tensor *tensor_create(Arena *a, size_t rows, size_t cols, int flags) {
 
     t->flags = flags;
 
-    /* Allocate grad mat only if needed. This saves memory for input tensors,
-     * constants, and any node not on a gradient path. */
     if (flags & FLAG_REQUIRES_GRAD) {
         t->grad = mat_create(a, rows, cols);
         if (t->grad.data == NULL) return NULL;
     }
-    /* If !requires_grad, t->grad is left as the zero Mat from alloc_tensor.
-     * Op backward functions check (t->grad.data != NULL) before writing. */
 
     return t;
 }
@@ -53,9 +42,7 @@ Tensor *tensor_internal(Arena *a, size_t rows, size_t cols,
     if (n_inputs < 0 || n_inputs > TENSOR_MAX_INPUTS) return NULL;
     if (n_inputs > 0 && inputs == NULL) return NULL;
 
-    /* requires_grad propagates: if any input requires grad, so does this
-     * intermediate. This lets the user mark only their leaf parameters
-     * as requires_grad and have it flow correctly through the graph. */
+    /* requires_grad propagates from any input */
     int needs_grad = 0;
     for (int i = 0; i < n_inputs; i++) {
         if (inputs[i] == NULL) return NULL;
@@ -73,7 +60,6 @@ Tensor *tensor_internal(Arena *a, size_t rows, size_t cols,
     for (int i = 0; i < n_inputs; i++) {
         t->inputs[i] = inputs[i];
     }
-    /* forward and backward are NULL here; the calling op constructor sets them. */
 
     return t;
 }

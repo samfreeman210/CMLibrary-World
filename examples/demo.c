@@ -1,23 +1,6 @@
-/*
- * Full pipeline demo.
- *
- * Runs the complete world-model agent end to end:
- *   1. Collect transitions via random policy in gridworld
- *   2. Train a world model to predict next_state from (state, action)
- *   3. Evaluate two planners on identical episodes:
- *        - random shooting (baseline)
- *        - cross-entropy method (CEM)
- *   4. Print comparison
- *
- * If artifacts already exist on disk, we reuse them. Pass --fresh to force
- * regeneration. This makes the demo fast to re-run while still being a
- * complete cold-start pipeline.
- *
- * Usage:
- *   ./build/demo              # use cached artifacts if present
- *   ./build/demo --fresh      # regenerate everything
- */
-
+/* demo.c - full pipeline: collect, train, eval random shooting vs CEM.
+ * usage: ./demo            (reuse cached artifacts if present)
+ *        ./demo --fresh    (regenerate everything) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,33 +18,26 @@
 #include "../src/replay.h"
 #include "../src/planner.h"
 
-/* Architecture (must match across all programs touching the world model). */
 #define INPUT_DIM    (GRID_STATE_DIM + GRID_ACTION_DIM)
 #define HIDDEN_DIM   32
 #define OUTPUT_DIM   GRID_STATE_DIM
 
-/* Data + training. */
 #define N_TRANSITIONS  10000
 #define EPISODE_LEN    50
 #define N_TRAIN        9000
 #define N_TEST         (N_TRANSITIONS - N_TRAIN)
 
-/* Evaluation. */
 #define N_EVAL_EPISODES 100
 #define MAX_EVAL_STEPS  50
 
-/* Planner config. Same for both planners so the comparison is fair. */
 #define N_SAMPLES   64
 #define HORIZON     10
 #define N_ELITES    8
 #define N_ITERS     4
 #define SMOOTHING   0.7f
 
-/* File paths. */
 #define TRANSITIONS_PATH "data/transitions.bin"
 #define MODEL_PATH       "data/world_model.bin"
-
-/* ----- Utility: file existence ------------------------------------------*/
 
 static int file_exists(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -69,8 +45,6 @@ static int file_exists(const char *path) {
     fclose(f);
     return 1;
 }
-
-/* ----- Network construction (shared across train and eval) --------------*/
 
 static Model *build_world_model(Arena *a, RNG *rng, int initialize) {
     Model *m = model_create(a);
@@ -85,17 +59,13 @@ static Model *build_world_model(Arena *a, RNG *rng, int initialize) {
     Tensor *b2 = tensor_param(a, OUTPUT_DIM, 1);
 
     if (initialize) {
-        /* He initialization for ReLU layers. */
         float r0 = sqrtf(6.0f / (float)INPUT_DIM);
         float r1 = sqrtf(6.0f / (float)HIDDEN_DIM);
         float r2 = sqrtf(6.0f / (float)HIDDEN_DIM);
         mat_fill_rand(W0->value, rng, -r0, r0);
         mat_fill_rand(W1->value, rng, -r1, r1);
         mat_fill_rand(W2->value, rng, -r2, r2);
-        /* Biases stay at zero (arena init). */
     }
-    /* When loading from disk, we don't initialize — model_load overwrites
-     * everything anyway. */
 
     Tensor *t0a = tensor_matmul(a, W0, x);
     Tensor *t0b = tensor_add(a, t0a, b0);
@@ -114,8 +84,6 @@ static Model *build_world_model(Arena *a, RNG *rng, int initialize) {
     if (!model_compile(m)) return NULL;
     return m;
 }
-
-/* ----- Stage 1: data collection -----------------------------------------*/
 
 static int collect_data(Arena *arena, RNG *rng) {
     Replay buffer;
@@ -148,8 +116,6 @@ static int collect_data(Arena *arena, RNG *rng) {
     return 1;
 }
 
-/* ----- Stage 2: training ------------------------------------------------*/
-
 static void encode_dataset(const Replay *r, size_t start, size_t n,
                            float *inputs, float *targets) {
     for (size_t i = 0; i < n; i++) {
@@ -169,7 +135,6 @@ static void encode_dataset(const Replay *r, size_t start, size_t n,
 
 static int train_model(Arena *model_arena, Arena *scratch_arena,
                         Arena *data_arena, RNG *rng) {
-    /* Load the just-collected transitions. */
     Replay buffer;
     if (!replay_create(&buffer, data_arena, N_TRANSITIONS, GRID_STATE_DIM)) {
         fprintf(stderr, "  replay_create failed\n");
@@ -180,7 +145,6 @@ static int train_model(Arena *model_arena, Arena *scratch_arena,
         return 0;
     }
 
-    /* Encode train + test sets. Heap-allocated; lifetime is this function. */
     float *train_in  = malloc(sizeof(float) * N_TRAIN * INPUT_DIM);
     float *train_tgt = malloc(sizeof(float) * N_TRAIN * OUTPUT_DIM);
     float *test_in   = malloc(sizeof(float) * N_TEST  * INPUT_DIM);
@@ -192,8 +156,7 @@ static int train_model(Arena *model_arena, Arena *scratch_arena,
     encode_dataset(&buffer, 0,       N_TRAIN, train_in, train_tgt);
     encode_dataset(&buffer, N_TRAIN, N_TEST,  test_in,  test_tgt);
 
-    /* Build + initialize. */
-    Model *m = build_world_model(model_arena, rng, /*initialize=*/1);
+    Model *m = build_world_model(model_arena, rng, 1);
     if (m == NULL) { fprintf(stderr, "  build failed\n"); return 0; }
 
     Dataset ds = {
@@ -205,7 +168,7 @@ static int train_model(Arena *model_arena, Arena *scratch_arena,
         .epochs = 30, .batch_size = 32,
         .learning_rate = 1e-3f,
         .beta1 = 0.9f, .beta2 = 0.999f, .epsilon = 1e-8f,
-        .verbose = 0,    /* quiet during demo run; per-epoch loss isn't needed */
+        .verbose = 0,
     };
 
     printf("  training (Adam, 30 epochs)...");
@@ -217,7 +180,6 @@ static int train_model(Arena *model_arena, Arena *scratch_arena,
     }
     printf(" final loss = %.6f\n", (double)final_loss);
 
-    /* Evaluate test MSE for the report. */
     float test_sum = 0.0f;
     for (size_t i = 0; i < N_TEST; i++) {
         memcpy(m->input->value.data,          test_in  + i * INPUT_DIM,
@@ -240,17 +202,13 @@ static int train_model(Arena *model_arena, Arena *scratch_arena,
     return 1;
 }
 
-/* ----- Stage 3: evaluation ----------------------------------------------*/
-
 typedef struct {
     int   n_successes;
     float success_rate;
     float avg_steps_to_goal;
 } EvalResult;
 
-/* Run N_EVAL_EPISODES with the given planner and return aggregate stats.
- * planner_kind: 0 = random shooting, 1 = CEM.
- * Uses fixed RNG seed so both planners see identical episodes. */
+/* planner_kind: 0 = random shooting, 1 = CEM */
 static EvalResult evaluate_planner(Model *world_model, int planner_kind,
                                     Arena *scratch_arena, RNG *rng) {
     EvalResult r = {0};
@@ -304,8 +262,6 @@ static EvalResult evaluate_planner(Model *world_model, int planner_kind,
     return r;
 }
 
-/* ----- Main -------------------------------------------------------------*/
-
 int main(int argc, char **argv) {
     int force_fresh = 0;
     for (int i = 1; i < argc; i++) {
@@ -316,13 +272,11 @@ int main(int argc, char **argv) {
     printf(" world-model agent: full pipeline demo\n");
     printf("=========================================\n\n");
 
-    /* Three arenas for clean lifetime separation. */
     Arena model_arena, scratch_arena, data_arena;
     if (!arena_create(&model_arena,   16 * 1024 * 1024)) return 1;
     if (!arena_create(&scratch_arena,  4 * 1024 * 1024)) return 1;
     if (!arena_create(&data_arena,     4 * 1024 * 1024)) return 1;
 
-    /* Stage 1: data collection. */
     printf("[1/4] data collection\n");
     if (force_fresh || !file_exists(TRANSITIONS_PATH)) {
         RNG collect_rng;
@@ -334,16 +288,13 @@ int main(int argc, char **argv) {
     }
     printf("\n");
 
-    /* Stage 2: training. */
     printf("[2/4] world model training\n");
     if (force_fresh || !file_exists(MODEL_PATH)) {
         RNG train_rng;
         rng_seed(&train_rng, 4242);
         if (!train_model(&model_arena, &scratch_arena, &data_arena, &train_rng))
             return 1;
-        /* model_arena now holds the trained model — but we'll rebuild and
-         * reload from disk for the eval stage so the build path is the
-         * same whether we trained fresh or not. Reset model_arena. */
+        /* rebuild from disk below regardless of train-vs-cached, so reset */
         arena_reset(&model_arena);
         arena_reset(&scratch_arena);
         arena_reset(&data_arena);
@@ -352,8 +303,7 @@ int main(int argc, char **argv) {
     }
     printf("\n");
 
-    /* Build the network architecture and load trained weights. */
-    Model *world_model = build_world_model(&model_arena, NULL, /*initialize=*/0);
+    Model *world_model = build_world_model(&model_arena, NULL, 0);
     if (world_model == NULL) {
         fprintf(stderr, "build_world_model failed\n");
         return 1;
@@ -363,16 +313,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* Stage 3: evaluation — random shooting. */
     printf("[3/4] evaluation: random-shooting planner\n");
     RNG eval_rng;
-    rng_seed(&eval_rng, 7777);  /* fixed seed so both planners see same episodes */
+    rng_seed(&eval_rng, 7777);
     EvalResult rs = evaluate_planner(world_model, 0, &scratch_arena, &eval_rng);
     printf("  success: %d/%d (%.1f%%)   avg steps: %.1f\n\n",
            rs.n_successes, N_EVAL_EPISODES, (double)rs.success_rate * 100.0,
            (double)rs.avg_steps_to_goal);
 
-    /* Stage 4: evaluation — CEM. Re-seed to get the same episodes. */
+    /* re-seed: same episodes for both planners */
     printf("[4/4] evaluation: CEM planner\n");
     rng_seed(&eval_rng, 7777);
     EvalResult cem = evaluate_planner(world_model, 1, &scratch_arena, &eval_rng);
@@ -380,7 +329,6 @@ int main(int argc, char **argv) {
            cem.n_successes, N_EVAL_EPISODES, (double)cem.success_rate * 100.0,
            (double)cem.avg_steps_to_goal);
 
-    /* ----- Final comparison ----- */
     printf("=========================================\n");
     printf(" planner comparison (same episodes)\n");
     printf("=========================================\n");

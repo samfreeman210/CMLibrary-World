@@ -1,18 +1,4 @@
-/*
- * Data collection for the world model.
- *
- * Runs a random-policy agent in the gridworld for many episodes,
- * logging every (state, action, next_state) transition into a replay
- * buffer. Saves the buffer to data/transitions.bin.
- *
- * The world model trains on these transitions in a separate program.
- *
- * Episode structure: 50 steps each, no early termination. The agent
- * keeps moving even after touching the goal. This means the data
- * uniformly samples transitions from the dynamics rather than biasing
- * toward "easy starting positions that reach the goal quickly."
- */
-
+/* collect_data.c - random-policy rollouts; dumps transitions to data/transitions.bin */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,15 +10,13 @@
 
 #define N_TRANSITIONS  10000
 #define EPISODE_LEN    50
-#define N_EPISODES     (N_TRANSITIONS / EPISODE_LEN)   /* = 200 */
+#define N_EPISODES     (N_TRANSITIONS / EPISODE_LEN)
 #define OUTPUT_PATH    "data/transitions.bin"
 
 int main(void) {
     printf("data collection\n");
     printf("===============\n\n");
 
-    /* One arena for everything: replay buffer is the largest single
-     * allocation (~250 KB for 10K transitions in 2D state). */
     Arena arena;
     if (!arena_create(&arena, 4 * 1024 * 1024)) {
         fprintf(stderr, "arena_create failed\n");
@@ -51,38 +35,31 @@ int main(void) {
     Grid g;
     grid_init(&g, EPISODE_LEN);
 
-    /* Diagnostics: count how often each action is sampled, and how many
-     * episodes reach the goal at least once. Sanity checks on the data. */
     int action_counts[GRID_N_ACTIONS] = {0};
     int episodes_with_goal = 0;
 
     printf("running %d episodes of %d steps each...\n", N_EPISODES, EPISODE_LEN);
 
+    /* No early termination — agent keeps moving past goal-reach so the data
+     * uniformly samples dynamics rather than biasing toward easy starts. */
     for (int ep = 0; ep < N_EPISODES; ep++) {
         grid_reset(&g, &rng);
 
         int touched_goal_this_ep = 0;
 
         for (int step = 0; step < EPISODE_LEN; step++) {
-            /* Snapshot current state. */
             float state[GRID_STATE_DIM];
             grid_encode_state(&g, state);
 
-            /* Random action. */
             int action = (int)(rng_u32(&rng) % GRID_N_ACTIONS);
             action_counts[action]++;
 
-            /* Apply action. grid_step updates the grid in place. */
             int reached = grid_step(&g, action);
             if (reached) touched_goal_this_ep = 1;
 
-            /* Snapshot resulting state. */
             float next_state[GRID_STATE_DIM];
             grid_encode_state(&g, next_state);
 
-            /* Log. We log even after goal-reach because the agent keeps
-             * moving (no early termination), and those post-goal transitions
-             * are still valid dynamics samples. */
             replay_push(&buffer, state, action, next_state);
         }
 
@@ -101,15 +78,13 @@ int main(void) {
            episodes_with_goal, N_EPISODES,
            100.0f * (float)episodes_with_goal / (float)N_EPISODES);
 
-    /* Save. */
     printf("\nsaving to %s ...\n", OUTPUT_PATH);
     if (!replay_save(&buffer, OUTPUT_PATH)) {
         fprintf(stderr, "replay_save failed\n");
         return 1;
     }
 
-    /* Round-trip verification: load it back, confirm sizes match,
-     * spot-check a few transitions. */
+    /* round-trip check */
     Arena verify_arena;
     arena_create(&verify_arena, 4 * 1024 * 1024);
     Replay verified;
@@ -125,7 +100,6 @@ int main(void) {
         return 1;
     }
 
-    /* Spot-check 10 random transitions. */
     int mismatch = 0;
     for (int k = 0; k < 10; k++) {
         size_t i = (size_t)(rng_u32(&rng) % (uint32_t)buffer.size);

@@ -1,20 +1,4 @@
-/*
- * Random-shooting planner evaluation.
- *
- * Loads the trained world model from data/world_model.bin, then runs
- * many evaluation episodes:
- *   - random start cell, random goal cell (held-out from training)
- *   - at each step, call plan_random to choose an action
- *   - apply the action to the real environment, observe new state
- *   - repeat until goal reached or step limit hit
- *
- * Reports:
- *   - success rate (fraction of episodes that reached goal)
- *   - average steps to goal (over successful episodes)
- *
- * Validation gate: success rate >= 70% over 100 episodes.
- */
-
+/* plan_random.c - random shooting planner eval; gate: success >= 70% */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,12 +23,11 @@
 #define N_SAMPLES    64
 #define HORIZON      10
 
-/* ----- Build the same network architecture as train_world.c -----------*/
-
 typedef struct {
     Model *model;
 } WorldNet;
 
+/* must match train_world.c exactly */
 static WorldNet build_network(Arena *a) {
     WorldNet net = {0};
     Model *m = model_create(a);
@@ -69,8 +52,7 @@ static WorldNet build_network(Arena *a) {
     Tensor *t2a = tensor_matmul(a, W2, h2);
     Tensor *out = tensor_add(a, t2a, b2);
 
-    /* MSE cost so model_compile sees the cost program; we won't use it
-     * for inference, but model_compile requires output and cost set. */
+    /* model_compile requires output and cost; cost unused at inference */
     Tensor *cost = tensor_mse(a, y, out);
 
     model_set_input(m, x);
@@ -81,8 +63,6 @@ static WorldNet build_network(Arena *a) {
     return net;
 }
 
-/* ----- Main ------------------------------------------------------------*/
-
 int main(void) {
     printf("random-shooting planner evaluation\n");
     printf("==================================\n\n");
@@ -92,8 +72,6 @@ int main(void) {
     Arena scratch_arena;
     arena_create(&scratch_arena, 4 * 1024 * 1024);
 
-    /* Build the architecture, then load saved weights. The architecture
-     * must match exactly what was saved by train_world.c. */
     WorldNet net = build_network(&model_arena);
     if (net.model == NULL) {
         fprintf(stderr, "build_network failed\n");
@@ -107,7 +85,7 @@ int main(void) {
     printf("loaded world model (%zu params)\n\n", net.model->n_params);
 
     RNG rng;
-    rng_seed(&rng, 7777);   /* fixed seed: deterministic eval */
+    rng_seed(&rng, 7777);
 
     RandomShootingConfig cfg = {
         .n_samples = N_SAMPLES,
@@ -118,7 +96,7 @@ int main(void) {
 
     int n_successes = 0;
     long total_steps_to_goal = 0;
-    int  failures_first_5[5] = {-1, -1, -1, -1, -1};   /* track for diagnostic */
+    int  failures_first_5[5] = {-1, -1, -1, -1, -1};
     int  n_recorded_failures = 0;
 
     printf("running %d episodes (max %d steps each)...\n", N_EPISODES, MAX_STEPS);
@@ -128,7 +106,6 @@ int main(void) {
         grid_init(&g, MAX_STEPS);
         grid_reset(&g, &rng);
 
-        /* Encode goal once; it's fixed for the episode. */
         float goal[GRID_STATE_DIM];
         grid_encode_goal(&g, goal);
 
@@ -137,9 +114,7 @@ int main(void) {
             float current[GRID_STATE_DIM];
             grid_encode_state(&g, current);
 
-            /* Reset scratch arena per planning call. The planner allocates
-             * a temporary actions buffer; we don't want it to grow without
-             * bound across many episodes. */
+            /* reset scratch per call so the planner's actions buffer doesn't grow */
             arena_reset(&scratch_arena);
 
             int action = plan_random(net.model, current, goal, &cfg,

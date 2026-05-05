@@ -1,10 +1,11 @@
+/* replay.c - transition replay buffer */
 #include "replay.h"
 
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 
-#define RPLY_MAGIC   0x594C5052u  /* "RPLY" little-endian */
+#define RPLY_MAGIC   0x594C5052u
 #define RPLY_VERSION 1u
 
 int replay_create(Replay *r, Arena *a, size_t capacity, size_t state_dim) {
@@ -59,9 +60,6 @@ void replay_sample_batch(const Replay *r, size_t batch_size, RNG *rng,
     if (r == NULL || rng == NULL || r->size == 0) return;
 
     for (size_t b = 0; b < batch_size; b++) {
-        /* Uniform random index in [0, r->size). Modulo is fine — see the
-         * shuffle discussion in train.c; for r->size up to a few million
-         * the modulo bias on a 32-bit RNG is negligible. */
         size_t i = (size_t)(rng_u32(rng) % (uint32_t)r->size);
 
         if (batch_states)
@@ -76,8 +74,6 @@ void replay_sample_batch(const Replay *r, size_t batch_size, RNG *rng,
                    r->state_dim * sizeof(float));
     }
 }
-
-/* ----- File I/O ---------------------------------------------------------*/
 
 int replay_save(const Replay *r, const char *path) {
     if (r == NULL || path == NULL) return 0;
@@ -95,13 +91,7 @@ int replay_save(const Replay *r, const char *path) {
     if (fwrite(&size,      sizeof(uint32_t), 1, f) != 1) goto fail;
     if (fwrite(&state_dim, sizeof(uint32_t), 1, f) != 1) goto fail;
 
-    /* Note: we save only `size` entries, not full capacity, and we save
-     * them in storage order (positions 0..size-1). For a buffer that's
-     * been used as a ring (size == capacity, head wrapped), this means
-     * the file's logical order is the buffer's index order, not insertion
-     * order. For our use case (collect-once, no wrap), this is the same
-     * thing. If we ever needed insertion-order semantics, we'd reorder
-     * here using `head`. */
+    /* dumps in storage order, not insertion order — fine for collect-once use */
     size_t state_floats = r->size * r->state_dim;
     if (fwrite(r->states, sizeof(float), state_floats, f) != state_floats)
         goto fail;
@@ -144,7 +134,7 @@ int replay_load(Replay *r, const char *path) {
         goto fail;
 
     r->size = (size_t)size;
-    r->head = (size_t)size % r->capacity;  /* next write would go after data */
+    r->head = (size_t)size % r->capacity;
 
     fclose(f);
     return 1;

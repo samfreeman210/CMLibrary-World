@@ -1,3 +1,4 @@
+/* main.c - arena smoke test */
 #include <stdio.h>
 #include "arena.h"
 

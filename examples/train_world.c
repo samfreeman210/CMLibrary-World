@@ -1,20 +1,4 @@
-/*
- * World model training.
- *
- * Loads (state, action, next_state) transitions from data/transitions.bin,
- * trains a 6 -> 32 -> 32 -> 2 MLP to predict next_state from
- * concat(state, one_hot(action)), and reports:
- *   - final train MSE
- *   - held-out test MSE
- *   - rollout MSE at horizons H = 1, 2, 5, 10
- *
- * Validation gates (from gridworld_spec.md):
- *   - test MSE < 0.01 in normalized coords
- *   - rollout MSE at H=10 < 0.3
- *
- * Saves trained weights to data/world_model.bin.
- */
-
+/* train_world.c - trains the world model on collected transitions */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,8 +22,6 @@
 #define N_TRAIN       9000
 #define N_TEST        (N_TRANSITIONS - N_TRAIN)
 #define WEIGHTS_PATH  "data/world_model.bin"
-
-/* ----- Network construction ---------------------------------------------*/
 
 typedef struct {
     Model  *model;
@@ -70,7 +52,6 @@ static WorldNet build_network(Arena *a, RNG *rng) {
     he_init(net.W1->value, rng, HIDDEN_DIM);
     he_init(net.W2->value, rng, HIDDEN_DIM);
 
-    /* Forward graph: x -> ReLU(W0 x + b0) -> ReLU(W1 . + b1) -> W2 . + b2 */
     Tensor *t0a = tensor_matmul(a, net.W0, x);
     Tensor *t0b = tensor_add(a, t0a, net.b0);
     Tensor *h1  = tensor_relu(a, t0b);
@@ -78,7 +59,7 @@ static WorldNet build_network(Arena *a, RNG *rng) {
     Tensor *t1b = tensor_add(a, t1a, net.b1);
     Tensor *h2  = tensor_relu(a, t1b);
     Tensor *t2a = tensor_matmul(a, net.W2, h2);
-    Tensor *out = tensor_add(a, t2a, net.b2);   /* no activation: regression */
+    Tensor *out = tensor_add(a, t2a, net.b2);
 
     Tensor *cost = tensor_mse(a, y, out);
 
@@ -94,13 +75,7 @@ static WorldNet build_network(Arena *a, RNG *rng) {
     return net;
 }
 
-/* ----- Encoding ---------------------------------------------------------*/
-
-/* Encode the entire replay buffer into flat float arrays the trainer can use:
- *   inputs  [n, 6]  = (state, one_hot_action) per transition
- *   targets [n, 2]  = next_state per transition
- *
- * Caller pre-allocates inputs and targets. */
+/* inputs[i] = (state, one_hot(action)); targets[i] = next_state */
 static void encode_dataset(const Replay *r, size_t start, size_t n,
                            float *inputs, float *targets) {
     for (size_t i = 0; i < n; i++) {
@@ -110,7 +85,6 @@ static void encode_dataset(const Replay *r, size_t start, size_t n,
         int action;
         replay_get(r, idx, state, &action, next_state);
 
-        /* inputs[i] = (state[0], state[1], a0, a1, a2, a3) */
         float *in = inputs + i * INPUT_DIM;
         in[0] = state[0];
         in[1] = state[1];
@@ -118,18 +92,12 @@ static void encode_dataset(const Replay *r, size_t start, size_t n,
             in[GRID_STATE_DIM + a] = (a == action) ? 1.0f : 0.0f;
         }
 
-        /* targets[i] = next_state */
         float *tgt = targets + i * OUTPUT_DIM;
         tgt[0] = next_state[0];
         tgt[1] = next_state[1];
     }
 }
 
-/* ----- Evaluation -------------------------------------------------------*/
-
-/* Compute mean MSE over a dataset by running forward and accumulating
- * per-element squared error. Same loss the model trained on, evaluated
- * without backward. */
 static float dataset_mse(WorldNet *net, const float *inputs,
                          const float *targets, size_t n) {
     Model *m = net->model;
@@ -145,23 +113,12 @@ static float dataset_mse(WorldNet *net, const float *inputs,
         Tensor *cost = m->cost_prog->tensors[m->cost_prog->size - 1];
         sum += mat_sum(cost->value);
     }
-    /* mat_mse writes per-element squared errors. Sum over OUTPUT_DIM
-     * elements per example, then mean over examples. To get mean per-
-     * element MSE: total_sum / (n * OUTPUT_DIM). */
+    /* mat_mse writes per-element squared errors; divide by n*OUTPUT_DIM for mean */
     return sum / (float)(n * OUTPUT_DIM);
 }
 
-/* Rollout error diagnostic. For each horizon H in {1, 2, 5, 10}:
- *   - sample many random starting transitions from the test set
- *   - fix a random action sequence of length H
- *   - rollout the world model H steps using its own predictions
- *   - simultaneously rollout the TRUE environment H steps from the same
- *     start with the same actions
- *   - measure L2 distance between predicted and true final state
- *   - average over samples
- *
- * This is the metric that predicts planner success. Single-step MSE can
- * be tiny while H=10 rollout error is huge. */
+/* Multi-step rollout error. The metric that predicts planner success —
+ * single-step MSE can be tiny while H=10 rollout error is huge. */
 static void rollout_diagnostic(WorldNet *net, RNG *rng, int n_samples) {
     Model *m = net->model;
     int horizons[] = {1, 2, 5, 10};
@@ -175,22 +132,18 @@ static void rollout_diagnostic(WorldNet *net, RNG *rng, int n_samples) {
         float total_err = 0.0f;
 
         for (int s = 0; s < n_samples; s++) {
-            /* Random starting cell. */
             Grid g;
             grid_init(&g, 100);
             g.agent_x = (int)(rng_u32(rng) % GRID_SIZE);
             g.agent_y = (int)(rng_u32(rng) % GRID_SIZE);
-            g.goal_x = 0; g.goal_y = 0;  /* unused for rollout */
+            g.goal_x = 0; g.goal_y = 0;
 
-            /* Predicted state starts as a copy of the encoded true state. */
             float pred_state[GRID_STATE_DIM];
             grid_encode_state(&g, pred_state);
 
-            /* Roll out H steps. */
             for (int t = 0; t < H; t++) {
                 int action = (int)(rng_u32(rng) % GRID_N_ACTIONS);
 
-                /* Predict: feed (pred_state, action) into network. */
                 float in[INPUT_DIM];
                 in[0] = pred_state[0];
                 in[1] = pred_state[1];
@@ -202,11 +155,9 @@ static void rollout_diagnostic(WorldNet *net, RNG *rng, int n_samples) {
                 pred_state[0] = MAT_AT(m->output->value, 0, 0);
                 pred_state[1] = MAT_AT(m->output->value, 1, 0);
 
-                /* True: apply action to real grid. */
                 grid_step(&g, action);
             }
 
-            /* Compare predicted final state to true final state. */
             float true_state[GRID_STATE_DIM];
             grid_encode_state(&g, true_state);
             float dx = pred_state[0] - true_state[0];
@@ -219,8 +170,6 @@ static void rollout_diagnostic(WorldNet *net, RNG *rng, int n_samples) {
     }
 }
 
-/* ----- Main -------------------------------------------------------------*/
-
 int main(void) {
     printf("world model training\n");
     printf("====================\n\n");
@@ -232,7 +181,6 @@ int main(void) {
     Arena data_arena;
     if (!arena_create(&data_arena, 4 * 1024 * 1024)) return 1;
 
-    /* Load replay buffer. */
     Replay buffer;
     if (!replay_create(&buffer, &data_arena, N_TRANSITIONS, GRID_STATE_DIM)) {
         fprintf(stderr, "replay_create failed\n");
@@ -249,13 +197,6 @@ int main(void) {
     }
     printf("loaded %zu transitions\n", buffer.size);
 
-    /* Encode train and test sets. We use heap allocation rather than the
-     * arena because these arrays are large and we want to free them
-     * cleanly at end (and because the trainer expects raw float pointers).
-     *
-     * Train: first N_TRAIN transitions. Test: rest.
-     * The collect_data program saves transitions in episode order (random
-     * starts), so this split is effectively random. */
     float *train_in  = malloc(sizeof(float) * N_TRAIN * INPUT_DIM);
     float *train_tgt = malloc(sizeof(float) * N_TRAIN * OUTPUT_DIM);
     float *test_in   = malloc(sizeof(float) * N_TEST  * INPUT_DIM);
@@ -269,7 +210,6 @@ int main(void) {
     encode_dataset(&buffer, N_TRAIN,  N_TEST,  test_in,  test_tgt);
     printf("encoded %d train + %d test examples\n\n", N_TRAIN, N_TEST);
 
-    /* Build network. */
     RNG rng;
     rng_seed(&rng, 4242);
 
@@ -284,11 +224,9 @@ int main(void) {
     printf("network: %d -> %d -> %d -> %d  (%zu params)\n\n",
            INPUT_DIM, HIDDEN_DIM, HIDDEN_DIM, OUTPUT_DIM, total_params);
 
-    /* Pre-training MSE for context. */
     float pre_test = dataset_mse(&net, test_in, test_tgt, N_TEST);
     printf("pre-training test MSE: %.6f\n\n", pre_test);
 
-    /* Train. */
     Dataset ds = {
         .inputs      = train_in,
         .targets     = train_tgt,
@@ -315,16 +253,14 @@ int main(void) {
     }
     printf("\n");
 
-    /* Evaluate. */
     float train_mse = dataset_mse(&net, train_in, train_tgt, N_TRAIN);
     float test_mse  = dataset_mse(&net, test_in,  test_tgt,  N_TEST);
     printf("final train MSE: %.6f\n", train_mse);
     printf("final test  MSE: %.6f\n", test_mse);
 
-    /* Rollout diagnostic. */
     rollout_diagnostic(&net, &rng, 500);
 
-    /* Validation gates. */
+    /* validation gates: test MSE < 0.01, H=10 rollout < 0.3 */
     printf("\nvalidation gates:\n");
     int passed = 1;
     int gate1 = test_mse < 0.01f;
@@ -332,7 +268,6 @@ int main(void) {
            gate1 ? "PASS" : "FAIL", test_mse);
     if (!gate1) passed = 0;
 
-    /* Recompute rollout error at H=10 just for the gate. */
     int H10_samples = 500;
     float h10_total = 0.0f;
     for (int s = 0; s < H10_samples; s++) {
@@ -366,7 +301,6 @@ int main(void) {
            gate2 ? "PASS" : "FAIL", h10_mean);
     if (!gate2) passed = 0;
 
-    /* Save weights. */
     if (!model_save(net.model, WEIGHTS_PATH)) {
         fprintf(stderr, "model_save failed\n");
         return 1;

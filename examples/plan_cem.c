@@ -1,14 +1,4 @@
-/*
- * CEM planner evaluation.
- *
- * Same setup as plan_random.c but uses the cross-entropy method planner.
- * Direct comparison: reports success rate and avg steps for the same
- * evaluation seed and gridworld, so any difference is attributable to
- * the planner.
- *
- * Validation gate: success rate >= 90%.
- */
-
+/* plan_cem.c - CEM planner eval; same seed as plan_random for fair comparison */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,7 +26,6 @@
 #define HORIZON      10
 #define SMOOTHING    0.7f
 
-/* Same architecture as train_world.c and plan_random.c. */
 typedef struct { Model *model; } WorldNet;
 
 static WorldNet build_network(Arena *a) {
@@ -86,9 +75,7 @@ int main(void) {
     }
     printf("loaded world model\n\n");
 
-    /* Critical: same RNG seed as plan_random.c so the episodes are
-     * identical. Any difference in success rate is then attributable to
-     * the planner, not the evaluation distribution. */
+    /* same seed as plan_random.c: identical episodes, planner-attributable diff */
     RNG rng;
     rng_seed(&rng, 7777);
 
